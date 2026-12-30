@@ -1,0 +1,54 @@
+name: guacd-rust
+
+services:
+  guacd:
+    image: guacamole/guacd:1.6.0
+    container_name: guacd
+    restart: unless-stopped
+    volumes:
+      # Shared volume so both guacd and guacd-rust can access RDP Drive Redirection files
+      - guacd_drives:/tmp/guacd-drives
+    networks:
+      - guacd-rust-net
+
+  guacd-rust:
+    image: ghcr.io/lucf3/guacd-rust:latest
+    container_name: guacd-rust
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - guacd-rust-data:/data
+      - guacd_drives:/tmp/guacd-drives
+    environment:
+      BIND_ADDR: "0.0.0.0:8080"
+      DATABASE_URL: "sqlite:///data/guac.db"
+      GUACD_HOST: "guacd"
+      GUACD_PORT: "4822"
+      SESSION_TTL_HOURS: "24"
+      COOKIE_SECURE: "false"
+      APP_TITLE: "Remote Gateway"
+      BRANDING_DIR: "/data/branding"
+      BACKUP_DIR: "/data/backups"
+      DRIVE_BASE_DIR: "/tmp/guacd-drives"
+      # Optional: master key used to encrypt the scheduled backup passphrase at rest
+      # BACKUP_MASTER_KEY: "CHANGE_ME"
+      # Auth mode: none (local testing only), local (Argon2 accounts), or cloudflare (Zero Trust SSO)
+      AUTH_MODE: "local"
+      # Required when AUTH_MODE=cloudflare
+      CF_ACCESS_TEAM_DOMAIN: "yourteam.cloudflareaccess.com"
+      CF_ACCESS_AUD: "CHANGE_ME"
+      RUST_LOG: "guacd_rust=info,tower_http=info"
+    depends_on:
+      - guacd
+    networks:
+      - guacd-rust-net
+
+volumes:
+  guacd-rust-data:
+  guacd_drives:
+
+networks:
+  guacd-rust-net:
+    name: guacd-rust-net
+    driver: bridge

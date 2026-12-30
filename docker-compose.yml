@@ -1,0 +1,58 @@
+name: guacd-rust
+
+services:
+  guacd:
+    image: guacamole/guacd:1.6.0
+    container_name: guacd-rust-guacd
+    restart: unless-stopped
+    volumes:
+      - guacd_drives:/tmp/guacd-drives
+    networks:
+      - guacd-rust-net
+
+  guacd-rust:
+    image: ghcr.io/lucf3/guacd-rust:latest
+    build: .
+    container_name: guacd-rust-app
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./data:/data
+      - guacd_drives:/tmp/guacd-drives
+      # Optional: mount a dedicated host folder for encrypted .guacvault backups
+      # - ./backups:/data/backups
+    environment:
+      BIND_ADDR: "0.0.0.0:8080"
+      DATABASE_URL: "sqlite:///data/guac.db"
+      GUACD_HOST: "guacd"
+      GUACD_PORT: "4822"
+      SESSION_TTL_HOURS: "24"
+      COOKIE_SECURE: "false"
+      # Branding overrides (optional; GUI Settings writes to SQLite + /data/branding/)
+      # Mount custom logo.{svg,png,jpg,jpeg,webp} or favicon.{svg,png,ico,webp,jpg,jpeg} into ./data/branding/
+      APP_TITLE: "Remote Gateway"
+      BRANDING_DIR: "/data/branding"
+      # Default encrypted vault backup directory (can be overridden in Settings UI)
+      BACKUP_DIR: "/data/backups"
+      # Shared base directory for RDP virtual drive redirection (must match guacd mount)
+      DRIVE_BASE_DIR: "/tmp/guacd-drives"
+      # Optional: key used to encrypt the automated backup passphrase at rest
+      # (if omitted, a random key is auto-generated at /data/.backup-key)
+      # BACKUP_MASTER_KEY: ""
+      AUTH_MODE: "none"
+      CF_ACCESS_TEAM_DOMAIN: ""
+      CF_ACCESS_AUD: ""
+      RUST_LOG: "guacd_rust=info,tower_http=info"
+    depends_on:
+      - guacd
+    networks:
+      - guacd-rust-net
+
+volumes:
+  guacd_drives:
+
+networks:
+  guacd-rust-net:
+    name: guacd-rust-net
+    driver: bridge

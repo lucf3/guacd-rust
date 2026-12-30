@@ -1,0 +1,806 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, interactive-widget=resizes-content" />
+  <meta name="color-scheme" content="dark" />
+  <title>Remote Gateway</title>
+  <link id="app-favicon" rel="icon" href="/branding/favicon" />
+  <link rel="stylesheet" href="/static/styles.css?v=23" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <div id="view-loading" class="center-screen">
+      <div class="spinner"></div>
+    </div>
+
+    <!-- Initial setup (AUTH_MODE=local only) -->
+    <section id="view-setup" class="auth-screen hidden">
+      <div class="auth-card">
+        <div class="auth-logo-wrap">
+          <img src="/branding/logo" alt="Gateway logo" class="auth-logo brand-logo" />
+        </div>
+        <h1>Initial Setup</h1>
+        <p class="auth-subtitle">Create the first administrator account to secure the gateway.</p>
+        <div id="setup-error" class="alert alert-error hidden"></div>
+        <form id="form-setup" autocomplete="off" novalidate>
+          <label class="field">
+            <span>Username</span>
+            <input type="text" id="setup-username" required minlength="3" maxlength="64" placeholder="admin" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input type="password" id="setup-password" required minlength="8" placeholder="At least 8 characters" />
+          </label>
+          <label class="field">
+            <span>Confirm Password</span>
+            <input type="password" id="setup-password-confirm" required minlength="8" placeholder="Repeat password" />
+          </label>
+          <button type="submit" class="btn btn-primary btn-block">Create Administrator</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Sign in screen (when local accounts are enabled) -->
+    <section id="view-login" class="auth-screen hidden">
+      <div class="auth-card">
+        <div class="auth-logo-wrap">
+          <img src="/branding/logo" alt="Gateway logo" class="auth-logo brand-logo" />
+        </div>
+        <h1>Sign In</h1>
+        <p class="auth-subtitle">Sign in to access your remote machines.</p>
+        <div id="login-error" class="alert alert-error hidden"></div>
+        <form id="form-login" novalidate>
+          <label class="field">
+            <span>Username</span>
+            <input type="text" id="login-username" required autocomplete="username" placeholder="Username" />
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input type="password" id="login-password" required autocomplete="current-password" placeholder="Password" />
+          </label>
+          <button type="submit" class="btn btn-primary btn-block">Sign In</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- Access denied (Cloudflare Access fail-closed) -->
+    <section id="view-forbidden" class="auth-screen hidden">
+      <div class="auth-card">
+        <div class="auth-logo-wrap">
+          <img src="/branding/logo" alt="Gateway logo" class="auth-logo brand-logo" />
+        </div>
+        <h1>Access Denied</h1>
+        <p class="auth-subtitle">Authentication via Cloudflare Access is required.</p>
+        <div id="forbidden-error" class="alert alert-error hidden"></div>
+      </div>
+    </section>
+
+    <!-- Dashboard -->
+    <div id="view-dashboard" class="dashboard hidden">
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="brand-lockup">
+            <img src="/branding/logo" alt="Gateway logo" class="topbar-logo brand-logo" />
+            <span id="header-app-title" class="header-title">Remote Gateway</span>
+          </div>
+          <nav class="tabs">
+            <button class="tab-btn active" data-tab="connections">Connections</button>
+            <button class="tab-btn perm-manage hidden" data-tab="manage">Manage</button>
+            <button class="tab-btn perm-settings hidden" data-tab="settings">Settings</button>
+          </nav>
+        </div>
+        <div class="topbar-right">
+          <button id="btn-resume-sessions" type="button" class="btn btn-primary btn-sm hidden">Active Sessions (0)</button>
+          <span id="header-username" class="header-username hidden"></span>
+          <button id="btn-logout" class="btn btn-ghost btn-sm hidden">Sign Out</button>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <!-- Tab: Connections (no hostname/IP) -->
+        <section id="tab-connections" class="tab-panel">
+          <div class="section-header">
+            <div>
+              <h2>Available Connections</h2>
+              <p class="muted">Select a machine to launch a remote session.</p>
+            </div>
+            <div class="search-wrap">
+              <input type="search" id="search-connections" placeholder="Search by name..." />
+            </div>
+          </div>
+          <div id="connections-grid" class="conn-grid"></div>
+          <div id="connections-empty" class="empty-state hidden">
+            <h3>No Connections Yet</h3>
+            <p class="muted">Add RDP, SSH, or VNC connections from the Manage tab.</p>
+          </div>
+        </section>
+
+        <!-- Tab: Manage -->
+        <section id="tab-manage" class="tab-panel hidden">
+          <div class="section-header">
+            <div>
+              <h2>Manage Connections</h2>
+              <p class="muted">Add machines or update connection details. Hostnames and IP addresses stay hidden in the overview.</p>
+            </div>
+            <button id="btn-add-connection" class="btn btn-primary">+ New Connection</button>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Display Name</th>
+                  <th>Protocol</th>
+                  <th>Description</th>
+                  <th class="col-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="manage-connections-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- Tab: Tabbed Settings -->
+        <section id="tab-settings" class="tab-panel hidden">
+          <div class="section-header settings-top-header">
+            <div>
+              <h2>Settings</h2>
+              <p class="muted">Configure branding, encrypted backups, optional accounts, and Cloudflare Access security.</p>
+            </div>
+          </div>
+
+          <nav class="subtabs" aria-label="Settings sections">
+            <button type="button" class="subtab-btn active" data-subtab="ui" id="subtab-btn-ui">UI</button>
+            <button type="button" class="subtab-btn" data-subtab="backup" id="subtab-btn-backup">Backup</button>
+            <button type="button" class="subtab-btn" data-subtab="accounts" id="subtab-btn-accounts">Accounts</button>
+            <button type="button" class="subtab-btn" data-subtab="security" id="subtab-btn-security">Security</button>
+          </nav>
+
+          <!-- Sub-tab: UI (Branding) -->
+          <div id="subtab-ui" class="subtab-panel">
+            <div class="subtab-toolbar">
+              <p class="muted">Customize the title, logo, and favicon. Changes are saved to SQLite and <code>/data/branding/</code>.</p>
+              <button id="btn-settings-reset" type="button" class="btn btn-danger btn-sm">Reset to Defaults</button>
+            </div>
+            <div id="settings-error" class="alert alert-error hidden"></div>
+            <div id="settings-success" class="alert alert-success hidden"></div>
+
+            <div class="settings-grid">
+              <div class="settings-card settings-card-full">
+                <div class="settings-card-header">
+                  <h3>Application Title</h3>
+                  <span id="settings-title-source" class="badge">default</span>
+                </div>
+                <p class="muted">Used for both the header next to the logo and the browser tab title.</p>
+                <form id="form-settings-title" class="settings-inline-form" novalidate>
+                  <input type="text" id="settings-app-title" maxlength="80" placeholder="Remote Gateway" />
+                  <button type="submit" class="btn btn-primary">Save</button>
+                </form>
+              </div>
+
+              <div class="settings-card">
+                <div class="settings-card-header">
+                  <h3>Logo</h3>
+                  <span id="settings-logo-status" class="badge">placeholder</span>
+                </div>
+                <p class="muted">Supported: PNG, JPG, JPEG, SVG, WEBP (max 5 MB).</p>
+                <div class="asset-preview-box">
+                  <img id="settings-logo-preview" src="/branding/logo" alt="Logo preview" class="asset-preview-logo" />
+                </div>
+                <form id="form-upload-logo" class="upload-form" novalidate>
+                  <input type="file" id="input-logo-file" accept=".png,.jpg,.jpeg,.svg,.webp" />
+                  <div class="upload-actions">
+                    <button type="submit" class="btn btn-primary btn-sm">Upload Logo</button>
+                    <button type="button" id="btn-delete-logo" class="btn btn-ghost btn-sm">Remove</button>
+                  </div>
+                </form>
+              </div>
+
+              <div class="settings-card">
+                <div class="settings-card-header">
+                  <h3>Favicon</h3>
+                  <span id="settings-favicon-status" class="badge">placeholder</span>
+                </div>
+                <p class="muted">Supported: PNG, JPG, JPEG, SVG, WEBP, ICO (max 2 MB).</p>
+                <div class="asset-preview-box">
+                  <img id="settings-favicon-preview" src="/branding/favicon" alt="Favicon preview" class="asset-preview-favicon" />
+                </div>
+                <label class="field-checkbox">
+                  <input type="checkbox" id="settings-use-logo-favicon" />
+                  <span>Use uploaded logo as favicon</span>
+                </label>
+                <form id="form-upload-favicon" class="upload-form" novalidate>
+                  <input type="file" id="input-favicon-file" accept=".png,.jpg,.jpeg,.svg,.webp,.ico" />
+                  <div class="upload-actions">
+                    <button type="submit" class="btn btn-primary btn-sm">Upload Favicon</button>
+                    <button type="button" id="btn-delete-favicon" class="btn btn-ghost btn-sm">Remove</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab: Backup & Restore -->
+          <div id="subtab-backup" class="subtab-panel hidden">
+            <div class="subtab-toolbar">
+              <p class="muted">Create Argon2id + AES-256-GCM encrypted <code>.guacvault</code> backups or restore them on a fresh container. Passphrases are never stored in plaintext or logged.</p>
+            </div>
+            <div id="backup-error" class="alert alert-error hidden"></div>
+            <div id="backup-success" class="alert alert-success hidden"></div>
+
+            <div class="settings-grid" id="card-backup-dir">
+              <div class="settings-card settings-card-full">
+                <div class="settings-card-header">
+                  <h3>Backup Directory</h3>
+                  <span id="settings-backup-dir-source" class="badge">default</span>
+                </div>
+                <p class="muted">Absolute path inside the container where manual and scheduled backups are written (default <code>/data/backups</code>).</p>
+                <form id="form-settings-backup-dir" class="settings-inline-form" novalidate>
+                  <input type="text" id="settings-backup-dir" placeholder="/data/backups" />
+                  <button type="submit" class="btn btn-primary">Save Path</button>
+                </form>
+              </div>
+            </div>
+
+            <div class="backup-cards-grid">
+              <!-- Automated Scheduled Backup -->
+              <div class="settings-card" id="card-backup-schedule">
+                <div class="settings-card-header">
+                  <h3>Automated Scheduled Backup</h3>
+                  <span id="sched-status-badge" class="badge">disabled</span>
+                </div>
+                <p class="muted">Automatically write an encrypted <code>.guacvault</code> backup to the configured directory.</p>
+                <form id="form-backup-schedule" class="upload-form" autocomplete="off" novalidate>
+                  <label class="toggle-row">
+                    <span>Enable Automated Backups</span>
+                    <span class="toggle-switch">
+                      <input type="checkbox" id="sched-enabled" />
+                      <span class="toggle-slider"></span>
+                    </span>
+                  </label>
+                  <label class="field">
+                    <span>Frequency</span>
+                    <select id="sched-frequency">
+                      <option value="daily">Daily</option>
+                      <option value="weekly">Weekly</option>
+                      <option value="monthly">Monthly</option>
+                    </select>
+                  </label>
+                  <label class="field hidden" id="sched-dow-wrap">
+                    <span>Day of Week (UTC)</span>
+                    <select id="sched-day-of-week">
+                      <option value="0">Sunday</option>
+                      <option value="1">Monday</option>
+                      <option value="2">Tuesday</option>
+                      <option value="3">Wednesday</option>
+                      <option value="4">Thursday</option>
+                      <option value="5">Friday</option>
+                      <option value="6">Saturday</option>
+                    </select>
+                  </label>
+                  <label class="field hidden" id="sched-dom-wrap">
+                    <span>Day of Month (UTC)</span>
+                    <input type="number" id="sched-day-of-month" min="1" max="28" value="1" />
+                  </label>
+                  <label class="field">
+                    <span>Schedule Time (UTC)</span>
+                    <input type="time" id="sched-time" value="02:00" required />
+                  </label>
+                  <label class="field">
+                    <span id="sched-passphrase-label">Encryption Passphrase</span>
+                    <input type="password" id="sched-passphrase" minlength="8" placeholder="At least 8 characters" />
+                  </label>
+                  <label class="field">
+                    <span>Confirm Passphrase</span>
+                    <input type="password" id="sched-passphrase-confirm" minlength="8" placeholder="Repeat passphrase" />
+                  </label>
+                  <label class="field-checkbox">
+                    <input type="checkbox" id="sched-include-branding" checked />
+                    <span>Include branding settings (title, logo &amp; favicon)</span>
+                  </label>
+                  <div id="sched-last-run" class="sched-meta">Last run: never</div>
+                  <div class="upload-actions">
+                    <button type="submit" class="btn btn-primary btn-sm">Save Schedule</button>
+                  </div>
+                </form>
+              </div>
+
+              <!-- Manual Backup -->
+              <div class="settings-card" id="card-backup-manual">
+                <div class="settings-card-header">
+                  <h3>Manual Backup</h3>
+                  <span class="badge">AES-256-GCM</span>
+                </div>
+                <p class="muted" id="manual-backup-desc">Encrypt connections (and optionally branding) into a <code>.guacvault</code> file.</p>
+                <form id="form-manual-backup" class="upload-form" autocomplete="off" novalidate>
+                  <label class="field">
+                    <span>Passphrase</span>
+                    <input type="password" id="backup-passphrase" required minlength="8" placeholder="At least 8 characters" />
+                  </label>
+                  <label class="field">
+                    <span>Confirm Passphrase</span>
+                    <input type="password" id="backup-passphrase-confirm" required minlength="8" placeholder="Repeat passphrase" />
+                  </label>
+                  <div class="checkbox-group" id="backup-categories-group">
+                    <div class="category-header">
+                      <span class="checkbox-group-title" style="margin-bottom: 0;">Backup Categories</span>
+                      <span class="category-actions">
+                        <button type="button" id="btn-backup-sec-all" class="link-btn">All</button>
+                        <span class="muted">&middot;</span>
+                        <button type="button" id="btn-backup-sec-none" class="link-btn">None</button>
+                      </span>
+                    </div>
+                    <label class="field-checkbox">
+                      <input type="checkbox" id="backup-sec-connections" checked />
+                      <span>Connections &amp; notes</span>
+                    </label>
+                    <label class="field-checkbox backup-full-only" id="backup-sec-ui-wrap">
+                      <input type="checkbox" id="backup-sec-ui" checked />
+                      <span>UI / Appearance settings</span>
+                    </label>
+                    <label class="field-checkbox backup-full-only" id="backup-sec-security-wrap">
+                      <input type="checkbox" id="backup-sec-security" checked />
+                      <span>Security &amp; backup schedule</span>
+                    </label>
+                    <label class="field-checkbox backup-full-only" id="backup-sec-cloudflare-wrap">
+                      <input type="checkbox" id="backup-sec-cloudflare" checked />
+                      <span>Cloudflare settings</span>
+                    </label>
+                    <label class="field-checkbox backup-full-only" id="backup-sec-accounts-wrap">
+                      <input type="checkbox" id="backup-sec-accounts" checked />
+                      <span>Accounts &amp; permissions</span>
+                    </label>
+                  </div>
+                  <div class="upload-actions">
+                    <button type="submit" id="btn-backup-manual" class="btn btn-primary btn-sm">Run Manual Backup to Path</button>
+                    <button type="button" id="btn-backup-download" class="btn btn-ghost btn-sm">Download Vault File</button>
+                  </div>
+                </form>
+              </div>
+
+              <!-- Import Backup -->
+              <div class="settings-card" id="card-backup-import">
+                <div class="settings-card-header">
+                  <h3>Import Backup from File</h3>
+                  <span class="badge">Restore</span>
+                </div>
+                <p class="muted">Upload an encrypted <code>.guacvault</code> file to restore connections and branding in one transaction.</p>
+                <form id="form-import-backup" class="upload-form" autocomplete="off" novalidate>
+                  <label class="field">
+                    <span>Vault File (.guacvault)</span>
+                    <input type="file" id="input-vault-file" accept=".guacvault,.json" required />
+                  </label>
+                  <label class="field">
+                    <span>Passphrase</span>
+                    <input type="password" id="import-passphrase" required placeholder="Enter backup passphrase" />
+                  </label>
+                  <label class="field">
+                    <span>Import Mode</span>
+                    <select id="import-mode">
+                      <option value="merge">Merge with existing connections</option>
+                      <option value="replace">Replace all connections</option>
+                    </select>
+                  </label>
+                  <div id="import-sections-wrap" class="checkbox-group hidden">
+                    <div class="category-header">
+                      <span class="checkbox-group-title" style="margin-bottom: 0;">Categories to Restore</span>
+                      <span class="category-actions">
+                        <button type="button" id="btn-import-sec-all" class="link-btn">All</button>
+                        <span class="muted">&middot;</span>
+                        <button type="button" id="btn-import-sec-none" class="link-btn">None</button>
+                      </span>
+                    </div>
+                    <div id="import-sections-meta" class="sched-meta" style="border-top: none; padding-top: 0;"></div>
+                    <div id="import-sections-list" class="category-list"></div>
+                  </div>
+                  <div class="upload-actions">
+                    <button type="button" id="btn-import-inspect" class="btn btn-ghost btn-sm">Inspect Backup</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Import Backup</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-tab: Accounts -->
+          <div id="subtab-accounts" class="subtab-panel hidden">
+            <div class="subtab-toolbar">
+              <p class="muted">Optionally enable local multi-user accounts with Argon2id passwords and granular per-account permissions.</p>
+              <button type="button" id="btn-add-account" class="btn btn-primary btn-sm">+ New Account</button>
+            </div>
+            <div id="accounts-error" class="alert alert-error hidden"></div>
+            <div id="accounts-success" class="alert alert-success hidden"></div>
+
+            <div class="settings-card settings-card-full" style="margin-bottom: 16px;">
+              <div class="settings-card-header">
+                <h3>Local Multi-User Mode</h3>
+                <span id="accounts-mode-badge" class="badge">disabled</span>
+              </div>
+              <p class="muted">When disabled, the gateway runs in single-user mode with no username badge in the header. When enabled, users must sign in and the username appears in the top-right corner.</p>
+              <label class="toggle-row" style="padding-bottom: 0;">
+                <span>Enable Local Accounts</span>
+                <span class="toggle-switch">
+                  <input type="checkbox" id="toggle-accounts-enabled" />
+                  <span class="toggle-slider"></span>
+                </span>
+              </label>
+            </div>
+
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Username</th>
+                    <th>Auth</th>
+                    <th>Permissions</th>
+                    <th class="col-actions">Actions</th>
+                  </tr>
+                </thead>
+                <tbody id="accounts-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Sub-tab: Security (Cloudflare Access) -->
+          <div id="subtab-security" class="subtab-panel hidden">
+            <div class="subtab-toolbar">
+              <p class="muted">Configure Cloudflare Access (Zero Trust SSO) JWT verification and optional Cloudflare-only lockdown.</p>
+            </div>
+            <div id="security-error" class="alert alert-error hidden"></div>
+            <div id="security-success" class="alert alert-success hidden"></div>
+
+            <div class="settings-card settings-card-full">
+              <div class="settings-card-header">
+                <h3>Cloudflare Access (Zero Trust SSO)</h3>
+                <span id="sec-cf-badge" class="badge">disabled</span>
+              </div>
+              <form id="form-security" class="upload-form" autocomplete="off" novalidate>
+                <label class="toggle-row">
+                  <span>Enable Cloudflare Access</span>
+                  <span class="toggle-switch">
+                    <input type="checkbox" id="sec-cf-enabled" />
+                    <span class="toggle-slider"></span>
+                  </span>
+                </label>
+
+                <div class="form-grid">
+                  <label class="field">
+                    <span>CF_ACCESS_TEAM_DOMAIN <small id="sec-domain-source" class="source-tag"></small></span>
+                    <input type="text" id="sec-cf-domain" placeholder="yourteam.cloudflareaccess.com" />
+                  </label>
+                  <label class="field">
+                    <span>CF_ACCESS_AUD <small id="sec-aud-source" class="source-tag"></small></span>
+                    <input type="text" id="sec-cf-aud" placeholder="Application Audience (AUD) tag" />
+                  </label>
+                </div>
+
+                <div class="warning-box">
+                  <strong>Warning — Lockout Risk:</strong> Enabling <em>Cloudflare-only mode</em> blocks all direct local requests (including <code>http://localhost:8080</code> and WebSocket upgrades) unless they carry a valid, cryptographically signed <code>Cf-Access-Jwt-Assertion</code> header or <code>CF_Authorization</code> cookie. Verify your Cloudflare Tunnel and Access Application work before turning this on.
+                </div>
+
+                <label class="field-checkbox">
+                  <input type="checkbox" id="sec-cf-only" />
+                  <span>Cloudflare-only mode (Block direct local access)</span>
+                </label>
+
+                <div class="upload-actions">
+                  <button type="submit" class="btn btn-primary btn-sm">Save Security Settings</button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- Fullscreen Guacamole Session Viewer -->
+    <div id="view-session" class="session-overlay hidden">
+      <div class="session-toolbar">
+        <div class="session-info">
+          <div class="session-tabs-wrap">
+            <div id="session-tabs" class="session-tabs" role="tablist" aria-label="Active sessions"></div>
+            <button type="button" id="btn-session-add" class="btn btn-ghost btn-sm btn-icon" title="Open another connection" aria-label="Open another connection">+</button>
+          </div>
+          <span id="session-status" class="session-status">Connecting...</span>
+        </div>
+        <div class="session-actions">
+          <button type="button" id="btn-session-zoom-reset" class="btn btn-ghost btn-sm hidden" title="Reset zoom" aria-label="Reset zoom">1&times;</button>
+          <button type="button" id="btn-session-keyboard" class="btn btn-ghost btn-sm btn-icon" title="On-screen keyboard" aria-label="On-screen keyboard" aria-pressed="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <rect x="2" y="4" width="20" height="16" rx="1"></rect>
+              <line x1="6" y1="9" x2="6.01" y2="9"></line>
+              <line x1="10" y1="9" x2="10.01" y2="9"></line>
+              <line x1="14" y1="9" x2="14.01" y2="9"></line>
+              <line x1="18" y1="9" x2="18.01" y2="9"></line>
+              <line x1="6" y1="13" x2="6.01" y2="13"></line>
+              <line x1="10" y1="13" x2="10.01" y2="13"></line>
+              <line x1="14" y1="13" x2="14.01" y2="13"></line>
+              <line x1="18" y1="13" x2="18.01" y2="13"></line>
+              <line x1="7" y1="17" x2="17" y2="17"></line>
+            </svg>
+          </button>
+          <button type="button" id="btn-session-screenshot" class="btn btn-ghost btn-sm btn-icon" title="Take screenshot" aria-label="Take screenshot">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+              <circle cx="12" cy="13" r="4"></circle>
+            </svg>
+          </button>
+          <button type="button" id="btn-session-notepad" class="btn btn-ghost btn-sm btn-icon" title="Notepad" aria-label="Notepad" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="8" y1="13" x2="16" y2="13"></line>
+              <line x1="8" y1="17" x2="14" y2="17"></line>
+            </svg>
+          </button>
+          <button type="button" id="btn-session-clipboard" class="btn btn-ghost btn-sm" title="Two-way text clipboard" aria-label="Clipboard">
+            <svg class="action-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+              <rect x="8" y="2" width="8" height="4" rx="1"></rect>
+            </svg>
+            <span class="btn-label">Clipboard</span>
+          </button>
+          <button type="button" id="btn-session-cad" class="btn btn-ghost btn-sm" title="Send Ctrl+Alt+Del" aria-label="Send Ctrl+Alt+Del">
+            <svg class="action-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+            </svg>
+            <span class="btn-label">Ctrl+Alt+Del</span>
+          </button>
+          <button type="button" id="btn-session-fullscreen" class="btn btn-ghost btn-sm" title="Toggle fullscreen" aria-label="Fullscreen">
+            <svg class="action-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <polyline points="9 21 3 21 3 15"></polyline>
+              <line x1="21" y1="3" x2="14" y2="10"></line>
+              <line x1="3" y1="21" x2="10" y2="14"></line>
+            </svg>
+            <span class="btn-label">Fullscreen</span>
+          </button>
+          <button type="button" id="btn-session-toolbar-reconnect" class="btn btn-ghost btn-sm btn-icon hidden" title="Reconnect session" aria-label="Reconnect session">
+            <svg class="action-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+          </button>
+          <button type="button" id="btn-session-disconnect" class="btn btn-danger btn-sm" title="Disconnect" aria-label="Disconnect">
+            <svg class="action-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+            <span class="btn-label">Disconnect</span>
+          </button>
+        </div>
+      </div>
+      <div id="session-display-wrap" class="session-display-wrap">
+        <div id="session-display"></div>
+        <div id="session-error-banner" class="session-error hidden" role="alert">
+          <span id="session-error-text" class="session-error-text"></span>
+          <button type="button" id="btn-session-reconnect" class="btn btn-primary btn-sm">Reconnect</button>
+        </div>
+      </div>
+
+      <!-- Hidden off-screen input to trigger Android/iOS soft keyboard -->
+      <input type="text" id="mobile-kbd-input" class="mobile-kbd-input" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" inputmode="text" aria-label="On-screen keyboard input" />
+
+      <!-- Collapsible Multi-Tab Notepad Drawer (overlay on right edge) -->
+      <aside id="notepad-drawer" class="notepad-drawer" aria-label="Notepad" aria-hidden="true">
+        <div class="notepad-header">
+          <div id="notepad-tabs" class="notepad-tabs" role="tablist" aria-label="Note tabs"></div>
+          <div class="notepad-header-actions">
+            <button type="button" id="btn-notepad-add" class="btn btn-ghost btn-sm btn-icon notepad-icon-btn" title="New note tab" aria-label="New note tab">+</button>
+            <button type="button" id="btn-notepad-close" class="btn btn-ghost btn-sm btn-icon notepad-icon-btn" title="Collapse notepad" aria-label="Collapse notepad">&times;</button>
+          </div>
+        </div>
+        <div class="notepad-body">
+          <textarea id="notepad-textarea" spellcheck="false" placeholder="Write notes here..."></textarea>
+        </div>
+        <div class="notepad-footer">
+          <span id="notepad-save-status" class="notepad-status">Saved</span>
+          <span id="notepad-char-count" class="notepad-meta">0 chars</span>
+        </div>
+      </aside>
+
+      <!-- Modal: Two-way Text Clipboard + RDP Drive Images (inside #view-session for Fullscreen z-order) -->
+      <div id="modal-clipboard" class="modal-backdrop hidden">
+        <div class="modal-card modal-clipboard-card">
+          <div class="modal-header">
+            <h3>Session Clipboard</h3>
+            <button type="button" class="modal-close" data-close="modal-clipboard">&times;</button>
+          </div>
+          <label class="field">
+            <span>Plain Text Clipboard</span>
+            <textarea id="clipboard-text" rows="5" placeholder="Text copied from the remote session appears here. Paste text to send it to the remote session..."></textarea>
+          </label>
+          <div id="clipboard-status" class="muted" style="font-size: 12px;"></div>
+
+          <div id="rdp-drive-section" class="drive-section hidden">
+            <div class="drive-header">
+              <span class="checkbox-group-title" style="margin-bottom: 0;">Images (RDP Drive: <code>\\tsclient\Clipboard\</code>)</span>
+              <button type="button" id="btn-drive-refresh" class="link-btn">Refresh</button>
+            </div>
+            <div id="drive-dropzone" class="drive-dropzone" tabindex="0" role="button" aria-label="Upload image to RDP drive">
+              <input type="file" id="drive-image-input" accept="image/*" class="hidden" />
+              <span>Paste (<code>Ctrl+V</code>), drop, or click to select an image as <code>.png</code></span>
+            </div>
+            <div id="drive-pending-wrap" class="drive-pending hidden">
+              <img id="drive-pending-thumb" class="drive-pending-thumb" alt="Pending image preview" />
+              <div class="drive-pending-info">
+                <span id="drive-pending-name" class="drive-file-name"></span>
+                <span id="drive-pending-meta" class="muted" style="font-size: 11px;"></span>
+              </div>
+              <div class="drive-file-actions">
+                <button type="button" id="btn-drive-upload" class="btn btn-primary btn-sm">Upload</button>
+                <button type="button" id="btn-drive-clear" class="btn btn-ghost btn-sm drive-del-btn" title="Remove image" aria-label="Remove image">&times;</button>
+              </div>
+            </div>
+            <div id="drive-status" class="muted" style="font-size: 11px;"></div>
+            <div id="drive-file-list" class="drive-file-list"></div>
+          </div>
+
+          <div class="modal-footer">
+            <button type="button" id="btn-clipboard-copy" class="btn btn-ghost">Copy Locally</button>
+            <button type="button" class="btn btn-ghost" data-close="modal-clipboard">Close</button>
+            <button type="button" id="btn-clipboard-send" class="btn btn-primary">Send to Session</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal: Add/Edit Connection -->
+    <div id="modal-connection" class="modal-backdrop hidden">
+      <div class="modal-card modal-lg">
+        <div class="modal-header">
+          <h3 id="modal-conn-title">New Connection</h3>
+          <button class="modal-close" data-close="modal-connection">&times;</button>
+        </div>
+        <div id="conn-form-error" class="alert alert-error hidden"></div>
+        <form id="form-connection" novalidate>
+          <input type="hidden" id="conn-id" />
+          <div class="form-grid">
+            <label class="field">
+              <span>Display Name *</span>
+              <input type="text" id="conn-display-name" required placeholder="e.g. Office Workstation" />
+            </label>
+            <label class="field">
+              <span>Protocol *</span>
+              <select id="conn-protocol">
+                <option value="rdp">RDP</option>
+                <option value="ssh">SSH</option>
+                <option value="vnc">VNC</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Hostname or IP *</span>
+              <input type="text" id="conn-hostname" required placeholder="192.168.1.50" />
+            </label>
+            <label class="field">
+              <span>Port *</span>
+              <input type="number" id="conn-port" required min="1" max="65535" value="3389" />
+            </label>
+            <label class="field">
+              <span>Username</span>
+              <input type="text" id="conn-username" placeholder="Optional" />
+            </label>
+            <label class="field">
+              <span>Password</span>
+              <input type="password" id="conn-password" placeholder="Leave blank to keep unchanged" />
+            </label>
+            <label class="field rdp-only">
+              <span>Domain (RDP)</span>
+              <input type="text" id="conn-domain" placeholder="Optional" />
+            </label>
+            <label class="field rdp-only">
+              <span>Security (RDP)</span>
+              <select id="conn-security">
+                <option value="any">Auto (any)</option>
+                <option value="nla">NLA</option>
+                <option value="tls">TLS</option>
+                <option value="rdp">RDP</option>
+              </select>
+            </label>
+          </div>
+          <label class="field-checkbox rdp-only">
+            <input type="checkbox" id="conn-ignore-cert" checked />
+            <span>Ignore invalid TLS certificate (RDP)</span>
+          </label>
+          <div class="checkbox-group">
+            <div class="checkbox-group-title">Audio &amp; Clipboard</div>
+            <label class="field-checkbox">
+              <input type="checkbox" id="conn-disable-audio" />
+              <span>Disable audio</span>
+            </label>
+            <label class="field-checkbox">
+              <input type="checkbox" id="conn-disable-copy" />
+              <span>Disable clipboard copy</span>
+            </label>
+            <label class="field-checkbox">
+              <input type="checkbox" id="conn-disable-paste" />
+              <span>Disable clipboard paste</span>
+            </label>
+          </div>
+          <label class="field">
+            <span>Description (optional)</span>
+            <input type="text" id="conn-description" placeholder="Short description (no hostname/IP)" />
+          </label>
+          <label class="field">
+            <span>Extra Parameters (JSON, optional)</span>
+            <textarea id="conn-extra-params" rows="2" placeholder='{"color-depth": "24"}'>{}</textarea>
+          </label>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" data-close="modal-connection">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- Modal: Add/Edit Account -->
+    <div id="modal-account" class="modal-backdrop hidden">
+      <div class="modal-card modal-lg">
+        <div class="modal-header">
+          <h3 id="modal-account-title">New Account</h3>
+          <button class="modal-close" data-close="modal-account">&times;</button>
+        </div>
+        <div id="account-form-error" class="alert alert-error hidden"></div>
+        <form id="form-account" autocomplete="off" novalidate>
+          <input type="hidden" id="account-id" />
+          <div class="form-grid">
+            <label class="field">
+              <span>Username *</span>
+              <input type="text" id="account-username" required minlength="3" maxlength="64" placeholder="username" />
+            </label>
+            <label class="field">
+              <span id="account-password-label">Password *</span>
+              <input type="password" id="account-password" minlength="8" placeholder="At least 8 characters" />
+            </label>
+          </div>
+          <label class="field-checkbox hidden" id="account-clear-password-wrap">
+            <input type="checkbox" id="account-clear-password" />
+            <span>Clear local password (switch account to passwordless / SSO-only)</span>
+          </label>
+          <div class="checkbox-group">
+            <div class="checkbox-group-title">Permissions</div>
+            <div class="perm-grid">
+              <label class="field-checkbox">
+                <input type="checkbox" id="perm-can-manage-ui" />
+                <span><code>can_manage_ui</code> — Edit app title, logo &amp; favicon</span>
+              </label>
+              <label class="field-checkbox">
+                <input type="checkbox" id="perm-can-manage-connections" />
+                <span><code>can_manage_connections</code> — Add, edit, or delete connections</span>
+              </label>
+              <label class="field-checkbox">
+                <input type="checkbox" id="perm-can-manage-accounts" />
+                <span><code>can_manage_accounts</code> — Manage users &amp; permissions</span>
+              </label>
+              <label class="field-checkbox">
+                <input type="checkbox" id="perm-can-manage-security" />
+                <span><code>can_manage_security</code> — Configure Cloudflare Access</span>
+              </label>
+              <label class="field-checkbox">
+                <input type="checkbox" id="perm-can-backup-own" />
+                <span><code>can_backup_own</code> — Backup own connections only</span>
+              </label>
+              <label class="field-checkbox">
+                <input type="checkbox" id="perm-can-backup-all" />
+                <span><code>can_backup_all</code> — Full backups &amp; schedule</span>
+              </label>
+              <label class="field-checkbox">
+                <input type="checkbox" id="perm-can-restore" />
+                <span><code>can_restore</code> — Import/restore .guacvault files</span>
+              </label>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-ghost" data-close="modal-account">Cancel</button>
+            <button type="submit" class="btn btn-primary">Save</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="/static/guacamole-common.js"></script>
+  <script src="/static/app.js?v=23"></script>
+</body>
+</html>

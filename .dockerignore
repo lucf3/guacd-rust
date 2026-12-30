@@ -1,0 +1,13 @@
+target/
+data/
+.git/
+.env
+.env.*
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+.vscode/
+.idea/
+*.md

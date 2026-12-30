@@ -1,0 +1,9 @@
+<!--
+  PLACEHOLDER LOGO (Stealth Monochrome)
+  Upload your own logo via Settings in the web interface, or mount /data/branding/logo.{svg,png,jpg,jpeg,webp}.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <rect x="2" y="2" width="60" height="60" fill="#0a0a0a" stroke="#404040" stroke-width="2"/>
+  <path d="M18 16L38 32L18 48" stroke="#ffffff" stroke-width="5" stroke-linecap="square" stroke-linejoin="miter"/>
+  <path d="M30 16L50 32L30 48" stroke="#a3a3a3" stroke-width="3" stroke-linecap="square" stroke-linejoin="miter"/>
+</svg>
