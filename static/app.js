@@ -18,6 +18,27 @@
   let sessionResizeObserver = null;
   let activeResizeTimer = null;
   let mobileKbdOpen = false;
+  let lastBrowserClipboardText = null;
+
+  function sanitizePlainText(text) {
+    const str = String(text || '');
+    let out = '';
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      if (code >= 0xd800 && code <= 0xdbff) {
+        const next = i + 1 < str.length ? str.charCodeAt(i + 1) : 0;
+        if (next >= 0xdc00 && next <= 0xdfff) {
+          out += str[i] + str[i + 1];
+          i++;
+        }
+      } else if (code >= 0xdc00 && code <= 0xdfff) {
+        // Strip lone low surrogate to avoid invalid UTF-8 in Guacamole.StringWriter
+      } else {
+        out += str[i];
+      }
+    }
+    return out;
+  }
 
   // Shared multi-tab Notepad state (persists across connection tab switches)
   let notes = [];
@@ -881,8 +902,9 @@
         readWithTimeout
           .then((text) => {
             if (!session.client || !session.connected) return;
-            if (typeof text === 'string' && text.length > 0) {
-              pasteTextViaClipboardAndCtrlV(session, text, 260);
+            const clean = typeof text === 'string' ? sanitizePlainText(text) : '';
+            if (clean.length > 0 && clean !== session.lastClipboardText) {
+              pasteTextViaClipboardAndCtrlV(session, clean, 260);
             } else {
               sendCtrlVWithSpacing(session);
             }
@@ -1214,17 +1236,42 @@
     Array.from(sessions.keys()).forEach((key) => closeSession(key));
   }
 
-  function writeTextToSession(session, text) {
+  function writeTextToSession(session, text, opts = {}) {
     if (!session || !session.client || !session.connected) return false;
+    // Only the currently active/visible session tab may send clipboard streams
+    if (session.key !== activeSessionKey || !isSessionViewVisible()) return false;
+    const clean = sanitizePlainText(String(text || ''));
+    // Prevent echo/ping-pong loops when clipboard content is unchanged
+    if (!opts.force && clean === session.lastClipboardText) return false;
+    let stream = null;
+    let writer = null;
     try {
-      const stream = session.client.createClipboardStream('text/plain');
-      const writer = new Guacamole.StringWriter(stream);
-      writer.sendText(text);
-      writer.sendEnd();
-      session.lastClipboardText = text;
+      stream = session.client.createClipboardStream('text/plain');
+      writer = new Guacamole.StringWriter(stream);
+      const CHUNK_SIZE = 4096;
+      for (let i = 0; i < clean.length; ) {
+        let end = Math.min(i + CHUNK_SIZE, clean.length);
+        // Never split a valid UTF-16 surrogate pair across chunks
+        if (end < clean.length) {
+          const prev = clean.charCodeAt(end - 1);
+          if (prev >= 0xd800 && prev <= 0xdbff) {
+            end += 1;
+          }
+        }
+        writer.sendText(clean.slice(i, end));
+        i = end;
+      }
+      session.lastClipboardText = clean;
+      lastBrowserClipboardText = clean;
       return true;
     } catch (_) {
       return false;
+    } finally {
+      if (writer) {
+        try {
+          writer.sendEnd();
+        } catch (_) {}
+      }
     }
   }
 
@@ -1246,7 +1293,12 @@
 
   function pasteTextViaClipboardAndCtrlV(session, text, settleMs = 260) {
     if (!session || !session.client || !session.connected || !text) return;
-    if (!writeTextToSession(session, text)) return;
+    const sent = writeTextToSession(session, text);
+    if (!sent) {
+      // Already synced with the session; paste immediately without re-sending clipboard
+      sendCtrlVWithSpacing(session);
+      return;
+    }
     setTimeout(() => {
       if (!session || !session.client || !session.connected) return;
       sendCtrlVWithSpacing(session);
@@ -1602,6 +1654,7 @@
 
   function syncLocalClipboardToSession(session) {
     if (!session || !session.client || !session.connected) return;
+    if (session.key !== activeSessionKey || !isSessionViewVisible()) return;
     // Disable automatic focus/connect clipboard pushes for RDP to avoid resetting
     // CLIPRDR format ownership in Windows rdpclip.exe. RDP still syncs on explicit
     // paste or via the Clipboard modal.
@@ -1614,12 +1667,18 @@
     navigator.clipboard
       .readText()
       .then((text) => {
-        if (typeof text === 'string' && text.length > 0 && text !== session.lastClipboardText) {
+        if (session.key !== activeSessionKey || !isSessionViewVisible() || !document.hasFocus()) return;
+        const clean = typeof text === 'string' ? sanitizePlainText(text) : '';
+        if (
+          clean.length > 0 &&
+          clean !== session.lastClipboardText &&
+          clean !== lastBrowserClipboardText
+        ) {
           console.log('[clipboard] syncing local->remote:', {
             session: session.conn.display_name,
-            length: text.length,
+            length: clean.length,
           });
-          writeTextToSession(session, text);
+          writeTextToSession(session, clean);
         }
       })
       .catch(() => {});
@@ -1843,19 +1902,31 @@
           seq,
         });
         if (seq < session.clipboardSeq) return;
-        session.lastClipboardText = buffer;
-        if (activeSessionKey === key && !$('modal-clipboard').classList.contains('hidden')) {
-          $('clipboard-text').value = buffer;
+        const clean = sanitizePlainText(buffer);
+        const changed = clean !== session.lastClipboardText;
+        session.lastClipboardText = clean;
+        // Background tabs must never touch the Clipboard modal or navigator.clipboard
+        if (activeSessionKey !== key || !isSessionViewVisible()) return;
+        if (!$('modal-clipboard').classList.contains('hidden')) {
+          $('clipboard-text').value = clean;
           $('clipboard-status').textContent = 'Received plain text from remote session.';
         }
+        // Prevent echo loops: only write to local clipboard when focused and content changed
         if (
-          activeSessionKey === key &&
+          document.hasFocus() &&
+          changed &&
+          clean !== lastBrowserClipboardText &&
           navigator.clipboard &&
           typeof navigator.clipboard.writeText === 'function'
         ) {
-          navigator.clipboard.writeText(buffer).catch((err) => {
-            console.debug('[clipboard] auto-write skipped:', err && err.message ? err.message : err);
-          });
+          navigator.clipboard
+            .writeText(clean)
+            .then(() => {
+              lastBrowserClipboardText = clean;
+            })
+            .catch((err) => {
+              console.debug('[clipboard] auto-write skipped:', err && err.message ? err.message : err);
+            });
         }
       };
 
@@ -1964,7 +2035,7 @@
     if (!session) return;
     const text = $('clipboard-text').value;
     if (text && text.length > 0) {
-      writeTextToSession(session, text);
+      writeTextToSession(session, text, { force: true });
       $('clipboard-status').textContent = 'Sent plain text to remote session.';
     }
     if (pendingDriveImage && session.conn.protocol === 'rdp') {

@@ -176,6 +176,9 @@ fn build_param_map(conn: &Connection) -> HashMap<String, String> {
         // `reconnect` safely resizes on orientation/window changes; users can still
         // override via extra_params.
         map.insert("resize-method".to_string(), "reconnect".to_string());
+        // Normalize line endings to Windows CRLF for CLIPRDR stability with cbdhsvc/rdpclip.
+        // Users can still override per connection via extra_params.
+        map.insert("normalize-clipboard".to_string(), "windows".to_string());
         map.insert("enable-drive".to_string(), "true".to_string());
         map.insert("create-drive-path".to_string(), "true".to_string());
         map.insert("drive-name".to_string(), "Clipboard".to_string());
